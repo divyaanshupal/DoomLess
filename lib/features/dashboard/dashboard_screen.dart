@@ -1,59 +1,10 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:distract/statsScreen.dart';
-
-final ValueNotifier<ThemeMode> themeModeNotifier = ValueNotifier(
-  ThemeMode.light,
-);
-
-class DistractApp extends StatelessWidget {
-  const DistractApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: themeModeNotifier,
-      builder: (context, mode, _) {
-        return MaterialApp(
-          title: 'Mindful Scrolls',
-          debugShowCheckedModeBanner: false,
-          themeMode: mode,
-          theme: _buildTheme(Brightness.light),
-          darkTheme: _buildTheme(Brightness.dark),
-          home: const DashboardScreen(),
-        );
-      },
-    );
-  }
-
-  ThemeData _buildTheme(Brightness brightness) {
-    final isDark = brightness == Brightness.dark;
-    final textTheme = GoogleFonts.dmSansTextTheme(
-      ThemeData(brightness: brightness).textTheme,
-    );
-    return ThemeData(
-      brightness: brightness,
-      textTheme: textTheme,
-      scaffoldBackgroundColor: isDark
-          ? const Color(0xFF111111)
-          : const Color(0xFFFFFFFF),
-      colorScheme: ColorScheme(
-        brightness: brightness,
-        primary: isDark ? const Color(0xFFF2F2F2) : const Color(0xFF1A1A1A),
-        onPrimary: isDark ? const Color(0xFF111111) : const Color(0xFFFFFFFF),
-        secondary: isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF7F7F5),
-        onSecondary: isDark ? const Color(0xFFF2F2F2) : const Color(0xFF1A1A1A),
-        surface: isDark ? const Color(0xFF1E1E1E) : const Color(0xFFFFFFFF),
-        onSurface: isDark ? const Color(0xFFF2F2F2) : const Color(0xFF1A1A1A),
-        error: const Color(0xFFE24B4A),
-        onError: const Color(0xFFFFFFFF),
-      ),
-      useMaterial3: true,
-    );
-  }
-}
+import 'package:distract/core/services/native_tracker_service.dart';
+import 'package:distract/core/theme/app_theme.dart';
+import 'package:distract/features/settings/settings_screen.dart';
+import 'package:distract/features/stats/stats_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -64,8 +15,6 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen>
     with WidgetsBindingObserver {
-  static const _platform = MethodChannel('com.example.distract/channel');
-
   int _instaCount = 0;
   int _ytCount = 0;
   int get _totalCount => _instaCount + _ytCount;
@@ -84,20 +33,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     WidgetsBinding.instance.addObserver(this);
     _initializeData();
 
-    _platform.setMethodCallHandler((call) async {
-      if (call.method == 'onScrollUpdated') {
-        try {
-          if (call.arguments is Map) {
-            final args = call.arguments as Map;
-            setState(() {
-              _instaCount = (args['insta'] as int?) ?? 0;
-              _ytCount = (args['yt'] as int?) ?? 0;
-            });
-          }
-        } catch (e) {
-          debugPrint('Update error: $e');
-        }
-      }
+    NativeTrackerService.setScrollUpdateHandler((insta, yt) {
+      setState(() {
+        _instaCount = insta;
+        _ytCount = yt;
+      });
     });
   }
 
@@ -123,22 +63,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     int yesterdayTotal = 0;
 
     try {
-      acc = await _platform.invokeMethod('isAccessibilityEnabled') ?? false;
-      overlay = await _platform.invokeMethod('isOverlayEnabled') ?? false;
+      acc = await NativeTrackerService.isAccessibilityEnabled();
+      overlay = await NativeTrackerService.isOverlayEnabled();
 
-      final dynamic data = await _platform.invokeMethod('getInitialCount');
-      if (data is Map) {
-        insta = (data['insta'] as int?) ?? 0;
-        yt = (data['yt'] as int?) ?? 0;
-      }
+      final counts = await NativeTrackerService.getInitialCount();
+      insta = counts.insta;
+      yt = counts.yt;
 
-      final String? historyJson = await _platform.invokeMethod(
-        'getScrollHistory',
-      );
-      if (historyJson != null) {
-        final decoded = jsonDecode(historyJson) as Map<String, dynamic>;
-        history = decoded.map((key, value) => MapEntry(key, value as int));
-
+      history = await NativeTrackerService.getScrollHistory();
+      if (history.isNotEmpty) {
         final yesterday = DateTime.now().subtract(const Duration(days: 1));
         final yesterdayStr =
             "${yesterday.year}-${yesterday.month.toString().padLeft(2, '0')}-${yesterday.day.toString().padLeft(2, '0')}";
@@ -174,6 +107,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _showPermissionOnboardingDialog() {
+    final colors = AppColors.current();
     _isDialogOpen = true;
     showDialog(
       context: context,
@@ -187,9 +121,9 @@ class _DashboardScreenState extends State<DashboardScreen>
           child: Container(
             padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
             decoration: BoxDecoration(
-              color: _card,
+              color: colors.card,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: _border),
+              border: Border.all(color: colors.border),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -199,13 +133,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: _surface,
+                    color: colors.surface,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: _border),
+                    border: Border.all(color: colors.border),
                   ),
                   child: Icon(
                     Icons.shield_outlined,
-                    color: _textPrimary,
+                    color: colors.textPrimary,
                     size: 24,
                   ),
                 ),
@@ -216,7 +150,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     fontSize: 19,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.3,
-                    color: _textPrimary,
+                    color: colors.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -225,16 +159,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                   style: GoogleFonts.dmSans(
                     fontSize: 13.5,
                     height: 1.45,
-                    color: _textSecondary,
+                    color: colors.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 20),
                 _buildDialogPermissionRow(
+                  colors: colors,
                   icon: Icons.track_changes_rounded,
                   label: 'Accessibility access',
                 ),
                 const SizedBox(height: 10),
                 _buildDialogPermissionRow(
+                  colors: colors,
                   icon: Icons.layers_rounded,
                   label: 'Display over other apps',
                 ),
@@ -255,7 +191,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           style: GoogleFonts.dmSans(
                             fontSize: 14,
                             fontWeight: FontWeight.w500,
-                            color: _textSecondary,
+                            color: colors.textSecondary,
                           ),
                         ),
                       ),
@@ -264,8 +200,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                     Expanded(
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _textPrimary,
-                          foregroundColor: _bg,
+                          backgroundColor: colors.textPrimary,
+                          foregroundColor: colors.bg,
                           elevation: 0,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
@@ -274,9 +210,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                         ),
                         onPressed: () {
                           if (!_isAccessibilityEnabled) {
-                            _platform.invokeMethod('openAccessibilitySettings');
+                            NativeTrackerService.openAccessibilitySettings();
                           } else if (!_isOverlayEnabled) {
-                            _platform.invokeMethod('openOverlaySettings');
+                            NativeTrackerService.openOverlaySettings();
                           }
                         },
                         child: Text(
@@ -301,19 +237,20 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Widget _buildDialogPermissionRow({
+    required AppColors colors,
     required IconData icon,
     required String label,
   }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: _surface,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _border),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         children: [
-          Icon(icon, size: 17, color: _textSecondary),
+          Icon(icon, size: 17, color: colors.textSecondary),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -321,7 +258,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               style: GoogleFonts.dmSans(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w500,
-                color: _textPrimary,
+                color: colors.textPrimary,
               ),
             ),
           ),
@@ -330,72 +267,39 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Color get _bg => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF111111)
-      : const Color(0xFFFFFFFF);
-  Color get _surface => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF1A1A1A)
-      : const Color(0xFFF7F7F5);
-  Color get _card => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF1E1E1E)
-      : const Color(0xFFFFFFFF);
-  Color get _textPrimary => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFFF2F2F2)
-      : const Color(0xFF1A1A1A);
-  Color get _textSecondary => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF9A9A9A)
-      : const Color(0xFF6B6B6B);
-  Color get _textMuted => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF5A5A5A)
-      : const Color(0xFFA0A0A0);
-  Color get _border => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF2A2A2A)
-      : const Color(0xFFEEEEEE);
-  Color get _activeGreen => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF4ADE80)
-      : const Color(0xFF16A34A);
-  Color get _activeGreenBg => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF4ADE80).withOpacity(0.08)
-      : const Color(0xFF16A34A).withOpacity(0.07);
-  Color get _activeGreenBorder => themeModeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF4ADE80).withOpacity(0.2)
-      : const Color(0xFF16A34A).withOpacity(0.25);
-
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeModeNotifier,
       builder: (context, _, __) {
+        final colors = AppColors.current();
         return Scaffold(
-          backgroundColor: _bg,
+          backgroundColor: colors.bg,
           body: SafeArea(
             child: Column(
               children: [
                 Expanded(
-                  // ==========================================
-                  // TAB SWITCHER WITH ANIMATIONS
-                  // ==========================================
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 300),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
                     transitionBuilder:
                         (Widget child, Animation<double> animation) {
-                          return FadeTransition(
-                            opacity: animation,
-                            child: ScaleTransition(
-                              scale: Tween<double>(
-                                begin: 0.96,
-                                end: 1.0,
-                              ).animate(animation),
-                              child: child,
-                            ),
-                          );
-                        },
-                    child: _buildCurrentTab(),
+                      return FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(
+                          scale: Tween<double>(
+                            begin: 0.96,
+                            end: 1.0,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: _buildCurrentTab(colors),
                   ),
                 ),
-                _buildBottomNav(),
+                _buildBottomNav(colors),
               ],
             ),
           ),
@@ -404,10 +308,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  // --- Dynamic Tab Logic ---
-  Widget _buildCurrentTab() {
+  Widget _buildCurrentTab(AppColors colors) {
     if (_selectedNav == 0) {
-      return _buildHomeContent(key: const ValueKey('homeTab'));
+      return _buildHomeContent(colors, key: const ValueKey('homeTab'));
     } else if (_selectedNav == 1) {
       return StatsScreen(
         key: const ValueKey('statsTab'),
@@ -417,22 +320,15 @@ class _DashboardScreenState extends State<DashboardScreen>
         weeklyHistory: _weeklyHistory,
       );
     } else {
-      return Center(
-        key: const ValueKey('settingsTab'),
-        child: Text(
-          'Settings Coming Soon',
-          style: GoogleFonts.dmSans(color: _textPrimary, fontSize: 16),
-        ),
-      );
+      return const SettingsScreen(key: ValueKey('settingsTab'));
     }
   }
 
-  // --- Home Tab Content ---
-  Widget _buildHomeContent({Key? key}) {
+  Widget _buildHomeContent(AppColors colors, {Key? key}) {
     return Column(
       key: key,
       children: [
-        _buildHeader(),
+        _buildHeader(colors),
         Expanded(
           child: SingleChildScrollView(
             physics: const BouncingScrollPhysics(),
@@ -440,43 +336,46 @@ class _DashboardScreenState extends State<DashboardScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildCounterCard(),
+                _buildCounterCard(colors),
                 const SizedBox(height: 28),
-                _buildSectionLabel('Platform Breakdown'),
+                _buildSectionLabel(colors, 'Platform Breakdown'),
                 const SizedBox(height: 12),
                 _buildPlatformStatRow(
+                  colors: colors,
                   title: 'Instagram Reels',
                   icon: Icons.camera_alt_rounded,
                   count: _instaCount,
                 ),
                 const SizedBox(height: 10),
                 _buildPlatformStatRow(
+                  colors: colors,
                   title: 'YouTube Shorts',
                   icon: Icons.play_circle_fill_rounded,
                   count: _ytCount,
                 ),
                 const SizedBox(height: 28),
-                _buildSectionLabel('Permissions'),
+                _buildSectionLabel(colors, 'Permissions'),
                 const SizedBox(height: 12),
                 _buildPermissionCard(
+                  colors: colors,
                   title: 'Background tracker',
                   subtitle: _isAccessibilityEnabled
                       ? 'Active'
                       : 'Needs accessibility permission',
                   icon: Icons.track_changes_rounded,
                   isEnabled: _isAccessibilityEnabled,
-                  onTap: () =>
-                      _platform.invokeMethod('openAccessibilitySettings'),
+                  onTap: () => NativeTrackerService.openAccessibilitySettings(),
                 ),
                 const SizedBox(height: 10),
                 _buildPermissionCard(
+                  colors: colors,
                   title: 'Floating overlay',
                   subtitle: _isOverlayEnabled
                       ? 'Active'
                       : 'Needs display over other apps',
                   icon: Icons.layers_rounded,
                   isEnabled: _isOverlayEnabled,
-                  onTap: () => _platform.invokeMethod('openOverlaySettings'),
+                  onTap: () => NativeTrackerService.openOverlaySettings(),
                 ),
               ],
             ),
@@ -486,8 +385,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _buildHeader() {
-    final isDark = themeModeNotifier.value == ThemeMode.dark;
+  Widget _buildHeader(AppColors colors) {
+    final isDark = colors.isDark;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       child: Row(
@@ -502,7 +401,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
                   letterSpacing: 1.2,
-                  color: _textMuted,
+                  color: colors.textMuted,
                 ),
               ),
               const SizedBox(height: 2),
@@ -512,28 +411,27 @@ class _DashboardScreenState extends State<DashboardScreen>
                   fontSize: 26,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.5,
-                  color: _textPrimary,
+                  color: colors.textPrimary,
                 ),
               ),
             ],
           ),
           const Spacer(),
           GestureDetector(
-            onTap: () => themeModeNotifier.value = isDark
-                ? ThemeMode.light
-                : ThemeMode.dark,
+            onTap: () => themeModeNotifier.value =
+                isDark ? ThemeMode.light : ThemeMode.dark,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: _surface,
+                color: colors.surface,
                 shape: BoxShape.circle,
-                border: Border.all(color: _border),
+                border: Border.all(color: colors.border),
               ),
               child: Icon(
                 isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                color: _textSecondary,
+                color: colors.textSecondary,
                 size: 18,
               ),
             ),
@@ -543,15 +441,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _buildCounterCard() {
+  Widget _buildCounterCard(AppColors colors) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
       decoration: BoxDecoration(
-        color: _surface,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: _border),
+        border: Border.all(color: colors.border),
       ),
       child: Column(
         children: [
@@ -561,7 +459,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               fontSize: 10,
               fontWeight: FontWeight.w500,
               letterSpacing: 1.1,
-              color: _textMuted,
+              color: colors.textMuted,
             ),
           ),
           const SizedBox(height: 12),
@@ -571,7 +469,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               fontSize: 80,
               fontWeight: FontWeight.w700,
               letterSpacing: -4,
-              color: _textPrimary,
+              color: colors.textPrimary,
               height: 1,
             ),
           ),
@@ -580,7 +478,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             'combined across platforms',
             style: GoogleFonts.dmSans(
               fontSize: 13,
-              color: _textMuted,
+              color: colors.textMuted,
               fontWeight: FontWeight.w400,
             ),
           ),
@@ -589,19 +487,20 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _buildSectionLabel(String text) {
+  Widget _buildSectionLabel(AppColors colors, String text) {
     return Text(
       text.toUpperCase(),
       style: GoogleFonts.dmSans(
         fontSize: 10,
         fontWeight: FontWeight.w500,
         letterSpacing: 1.1,
-        color: _textMuted,
+        color: colors.textMuted,
       ),
     );
   }
 
   Widget _buildPlatformStatRow({
+    required AppColors colors,
     required String title,
     required IconData icon,
     required int count,
@@ -610,9 +509,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       duration: const Duration(milliseconds: 200),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
-        color: _card,
+        color: colors.card,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         children: [
@@ -621,11 +520,11 @@ class _DashboardScreenState extends State<DashboardScreen>
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color: _surface,
+              color: colors.surface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _border),
+              border: Border.all(color: colors.border),
             ),
-            child: Icon(icon, color: _textSecondary, size: 20),
+            child: Icon(icon, color: colors.textSecondary, size: 20),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -634,7 +533,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               style: GoogleFonts.dmSans(
                 fontSize: 15,
                 fontWeight: FontWeight.w500,
-                color: _textPrimary,
+                color: colors.textPrimary,
               ),
             ),
           ),
@@ -643,7 +542,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             style: GoogleFonts.dmSans(
               fontSize: 20,
               fontWeight: FontWeight.w600,
-              color: _textPrimary,
+              color: colors.textPrimary,
             ),
           ),
         ],
@@ -652,6 +551,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Widget _buildPermissionCard({
+    required AppColors colors,
     required String title,
     required String subtitle,
     required IconData icon,
@@ -664,9 +564,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: isEnabled ? _activeGreenBg : _card,
+          color: isEnabled ? colors.activeGreenBg : colors.card,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: isEnabled ? _activeGreenBorder : _border),
+          border: Border.all(
+            color: isEnabled ? colors.activeGreenBorder : colors.border,
+          ),
         ),
         child: Row(
           children: [
@@ -675,15 +577,15 @@ class _DashboardScreenState extends State<DashboardScreen>
               width: 42,
               height: 42,
               decoration: BoxDecoration(
-                color: isEnabled ? _activeGreenBg : _surface,
+                color: isEnabled ? colors.activeGreenBg : colors.surface,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: isEnabled ? _activeGreenBorder : _border,
+                  color: isEnabled ? colors.activeGreenBorder : colors.border,
                 ),
               ),
               child: Icon(
                 icon,
-                color: isEnabled ? _activeGreen : _textSecondary,
+                color: isEnabled ? colors.activeGreen : colors.textSecondary,
                 size: 20,
               ),
             ),
@@ -697,7 +599,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     style: GoogleFonts.dmSans(
                       fontSize: 15,
                       fontWeight: FontWeight.w500,
-                      color: _textPrimary,
+                      color: colors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -705,28 +607,28 @@ class _DashboardScreenState extends State<DashboardScreen>
                     subtitle,
                     style: GoogleFonts.dmSans(
                       fontSize: 12,
-                      color: isEnabled ? _activeGreen : _textMuted,
+                      color: isEnabled ? colors.activeGreen : colors.textMuted,
                       fontWeight: FontWeight.w400,
                     ),
                   ),
                 ],
               ),
             ),
-            _buildToggle(isEnabled),
+            _buildToggle(colors, isEnabled),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildToggle(bool isOn) {
+  Widget _buildToggle(AppColors colors, bool isOn) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       width: 46,
       height: 27,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        color: isOn ? _activeGreen : _border,
+        color: isOn ? colors.activeGreen : colors.border,
       ),
       child: Stack(
         alignment: Alignment.center,
@@ -759,7 +661,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _buildBottomNav() {
+  Widget _buildBottomNav(AppColors colors) {
     final items = [
       (Icons.home_rounded, 'Home'),
       (Icons.bar_chart_rounded, 'Stats'),
@@ -768,8 +670,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       decoration: BoxDecoration(
-        color: _bg,
-        border: Border(top: BorderSide(color: _border)),
+        color: colors.bg,
+        border: Border(top: BorderSide(color: colors.border)),
       ),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
       child: Row(
@@ -778,7 +680,6 @@ class _DashboardScreenState extends State<DashboardScreen>
           final selected = _selectedNav == i;
           return GestureDetector(
             onTap: () {
-              // NO MORE NAVIGATOR PUSH! Just updating state to trigger AnimatedSwitcher.
               setState(() => _selectedNav = i);
             },
             behavior: HitTestBehavior.opaque,
@@ -786,7 +687,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               duration: const Duration(milliseconds: 150),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
-                color: selected ? _surface : Colors.transparent,
+                color: selected ? colors.surface : Colors.transparent,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
@@ -794,7 +695,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   Icon(
                     items[i].$1,
                     size: 20,
-                    color: selected ? _textPrimary : _textMuted,
+                    color: selected ? colors.textPrimary : colors.textMuted,
                   ),
                   if (selected) ...[
                     const SizedBox(width: 6),
@@ -803,7 +704,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       style: GoogleFonts.dmSans(
                         fontSize: 13,
                         fontWeight: FontWeight.w500,
-                        color: _textPrimary,
+                        color: colors.textPrimary,
                       ),
                     ),
                   ],
