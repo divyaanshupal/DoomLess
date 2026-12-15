@@ -118,18 +118,22 @@ distract/
   - Reads `ReelPrefs` (`insta_count`, `youtube_count`, `weekly_history`) and checks `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES`.
   - Registers a `BroadcastReceiver` for `com.example.distract.UPDATE_COUNT` and forwards live count updates to Flutter via `onScrollUpdated`.
 - **`kotlin/com/divyanshu/doomless/ReelTrackingService.kt`**
-  - Core `AccessibilityService` running in the background:
+  - Core `AccessibilityService` running in the background on a single-threaded worker executor:
     - **Midnight Reset (`checkMidnightReset`):** Detects date changes, stores the previous day's total in `weekly_history` JSON inside `ReelPrefs`, resets daily counters to `0`, and broadcasts updates.
-    - **Layout Visibility Detection:** Periodically checks `rootInActiveWindow` (`checkIsReelsLayout`) to verify the user is actively viewing Instagram Reels or YouTube Shorts before showing the floating pill overlay (`WindowManager` with `TYPE_APPLICATION_OVERLAY`).
-    - **Swipe Counting:** On `TYPE_VIEW_SCROLLED` events (debounced >300ms), delegates to `InstagramTracker` or `YouTubeTracker`, increments counts, updates the overlay UI, persists to `ReelPrefs`, and broadcasts `com.example.distract.UPDATE_COUNT`.
+    - **Layout Visibility Detection:** Periodically checks `rootInActiveWindow` (`checkIsReelsLayout`) to verify the user is actively viewing Instagram Reels or YouTube Shorts, captures the initial YouTube Short baseline, resets trackers when leaving Reels/Shorts, and shows/hides the floating pill overlay (`WindowManager` with `TYPE_APPLICATION_OVERLAY`).
+    - **Swipe Counting & Settle Verification:** Snapshots `AccessibilityEvent` fields and `event.source` synchronously before dispatching to the worker thread, delegates to `InstagramTracker` or `YouTubeTracker`, schedules a `220ms` delayed settle check (`pendingYtSettleRunnable`) when a Shorts scroll is still mid-animation, updates the overlay UI, persists to `ReelPrefs`, and broadcasts `com.example.distract.UPDATE_COUNT`.
 - **`kotlin/com/divyanshu/doomless/TrackingEngines.kt`**
-  - Defines `PlatformTracker` interface and platform-specific implementations:
-    - `InstagramTracker`: Matches `com.instagram.android`, checks `RecyclerView`/`ViewPager` + `clips_video_container` presence, and counts upward `fromIndex` increments.
-    - `YouTubeTracker`: Matches `com.google.android.youtube`, requires Shorts UI (`reel_recycler`, `reel_viewer_page`, or `shorts_player_view`), ignores scrolls inside comment panels/bottom sheets, and detects new Shorts via index change (400ms debounce) or a 1200ms time fallback when indices are hidden.
+  - Defines `PlatformTracker`, `ScrollEventSnapshot`, `SwipeOutcome`, `ScrollDirection`, and platform-specific implementations:
+    - `InstagramTracker`: Matches `com.instagram.android`, checks `RecyclerView`/`ViewPager` + `clips_video_container` presence, and counts strictly forward `fromIndex` increments without lowering `lastIndex` on reverse scrolls (`n -> n-1 -> n`).
+    - `YouTubeTracker`: Matches `com.google.android.youtube` and enforces strict Shorts-only counting:
+      - Verifies the scroll event source (`isShortsPagerSource`) belongs to the Shorts container (`reel_recycler` / `reel_viewer`) rather than a comments/chip `RecyclerView`.
+      - Blocks increments whenever comment panels, bottom sheets, or comment composer prompts (`Add a comment`, `engagement_panel_*`, `bottom_sheet`, etc.) are visible (`isCommentOrSheetOpen`).
+      - Confirms the Short is completely scrolled/settled (`inspectSettledShort` checking viewport coverage + `fromIndex == toIndex`) before counting, preventing partial-scroll or snap-back false positives.
+      - Tracks `maxIndex`, scroll direction (`scrollDeltaY` + index delta), and `seenVideoSignatures` so reverse scrolling (`n -> n-1 -> n-2`) and returning forward to already-viewed Shorts (`n-2 -> n-1 -> n`) never double-count.
 - **`kotlin/com/divyanshu/doomless/AppUsage.kt`**
   - `AppUsageManager` checks `AppOpsManager.OPSTR_GET_USAGE_STATS`, opens Usage Access settings, and queries `UsageStatsManager.queryUsageStats(INTERVAL_DAILY, ...)` from 12:00 AM today for non-system apps (plus YouTube/Instagram) used >1 minute.
 - **`res/xml/accessibility_service_config.xml` & `res/values/strings.xml`**
-  - Configures the accessibility service to listen to `typeViewScrolled`, `typeWindowStateChanged`, and `typeWindowContentChanged`, retrieve interactive windows/content, and display the service description in Android Settings.
+  - Configures the accessibility service to listen to `typeViewScrolled`, `typeWindowStateChanged`, and `typeWindowContentChanged`, retrieve interactive windows/content, report view IDs (`flagReportViewIds`), and display the service description in Android Settings.
 
 ---
 
