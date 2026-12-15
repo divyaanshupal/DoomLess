@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:distract/core/services/usage_stats_service.dart';
+import 'package:distract/core/theme/app_theme.dart';
+import 'package:distract/features/stats/widgets/weekly_line_chart.dart';
 
 class StatsScreen extends StatefulWidget {
   final ValueNotifier<ThemeMode> themeNotifier;
@@ -21,12 +23,9 @@ class StatsScreen extends StatefulWidget {
 }
 
 class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
-  static const _usageChannel = MethodChannel('com.example.distract/usage');
-
   bool _hasPermission = false;
   List<Map<dynamic, dynamic>> _appUsageList = [];
   bool _isLoading = true;
-  int? _selectedChartIndex;
 
   @override
   void initState() {
@@ -51,15 +50,11 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
   Future<void> _loadUsageData() async {
     setState(() => _isLoading = true);
     try {
-      final bool hasPerm = await _usageChannel.invokeMethod(
-        'hasUsagePermission',
-      );
+      final bool hasPerm = await UsageStatsService.hasUsagePermission();
       if (hasPerm) {
-        final List<dynamic> data = await _usageChannel.invokeMethod(
-          'getDailyUsage',
-        );
+        final data = await UsageStatsService.getDailyUsage();
         setState(() {
-          _appUsageList = data.cast<Map<dynamic, dynamic>>();
+          _appUsageList = data;
         });
       }
       setState(() {
@@ -72,33 +67,9 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
     }
   }
 
-  // --- Theme Colors ---
-  Color get _bg => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF111111)
-      : const Color(0xFFFFFFFF);
-  Color get _surface => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF1A1A1A)
-      : const Color(0xFFF7F7F5);
-  Color get _card => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF1E1E1E)
-      : const Color(0xFFFFFFFF);
-  Color get _textPrimary => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFFF2F2F2)
-      : const Color(0xFF1A1A1A);
-  Color get _textSecondary => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF9A9A9A)
-      : const Color(0xFF6B6B6B);
-  Color get _textMuted => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF5A5A5A)
-      : const Color(0xFFA0A0A0);
-  Color get _border => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFF2A2A2A)
-      : const Color(0xFFEEEEEE);
-  Color get _accent => widget.themeNotifier.value == ThemeMode.dark
-      ? const Color(0xFFF2F2F2)
-      : const Color(0xFF1A1A1A);
+  AppColors get _colors =>
+      AppColors(widget.themeNotifier.value == ThemeMode.dark);
 
-  // --- Logic Helpers ---
   String _formatTime(int minutes) {
     if (minutes < 60) return '${minutes}m';
     final int h = minutes ~/ 60;
@@ -107,8 +78,8 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
   }
 
   String _getEstimatedScrollTime() {
-    int totalSeconds = widget.totalCount * 15;
-    int minutes = totalSeconds ~/ 60;
+    final int totalSeconds = widget.totalCount * 15;
+    final int minutes = totalSeconds ~/ 60;
 
     if (minutes == 0 && widget.totalCount > 0) return '<1m';
     return _formatTime(minutes);
@@ -116,17 +87,17 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
 
   String _getTimeSaved() {
     const int dailyGoalMinutes = 60;
-    int estimatedMinutesSpent = (widget.totalCount * 15) ~/ 60;
-
-    int minutesSaved = dailyGoalMinutes - estimatedMinutesSpent;
+    final int estimatedMinutesSpent = (widget.totalCount * 15) ~/ 60;
+    final int minutesSaved = dailyGoalMinutes - estimatedMinutesSpent;
 
     if (minutesSaved <= 0) return '0m';
     return _formatTime(minutesSaved);
   }
 
   String _getTrendText() {
-    if (widget.yesterdayCount == 0)
+    if (widget.yesterdayCount == 0) {
       return widget.totalCount > 0 ? '↑100%' : '--';
+    }
 
     final int diff = widget.totalCount - widget.yesterdayCount;
     final int percent = ((diff.abs() / widget.yesterdayCount) * 100).toInt();
@@ -134,8 +105,8 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
     return '$sign$percent%';
   }
 
-  // --- Popup Dialog Logic ---
   void _showInfoDialog(String title, String description) {
+    final colors = _colors;
     showDialog(
       context: context,
       barrierColor: Colors.black.withOpacity(0.45),
@@ -145,9 +116,9 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
         child: Container(
           padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
           decoration: BoxDecoration(
-            color: _card,
+            color: colors.card,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: _border),
+            border: Border.all(color: colors.border),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -157,13 +128,13 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: _surface,
+                  color: colors.surface,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: _border),
+                  border: Border.all(color: colors.border),
                 ),
                 child: Icon(
                   Icons.info_outline_rounded,
-                  color: _textPrimary,
+                  color: colors.textPrimary,
                   size: 22,
                 ),
               ),
@@ -174,7 +145,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                   fontSize: 19,
                   fontWeight: FontWeight.w600,
                   letterSpacing: -0.3,
-                  color: _textPrimary,
+                  color: colors.textPrimary,
                 ),
               ),
               const SizedBox(height: 8),
@@ -183,7 +154,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                 style: GoogleFonts.dmSans(
                   fontSize: 14,
                   height: 1.45,
-                  color: _textSecondary,
+                  color: colors.textSecondary,
                 ),
               ),
               const SizedBox(height: 24),
@@ -191,8 +162,8 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                 width: double.infinity,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _textPrimary,
-                    foregroundColor: _bg,
+                    backgroundColor: colors.textPrimary,
+                    foregroundColor: colors.bg,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
@@ -218,10 +189,10 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    // SCAFFOLD AND SAFEAREA REMOVED! It is now a perfectly integrated Column inside the dashboard's AnimatedSwitcher.
+    final colors = _colors;
     return Column(
       children: [
-        _buildHeader(),
+        _buildHeader(colors),
         Expanded(
           child: SingleChildScrollView(
             physics: const BouncingScrollPhysics(),
@@ -229,24 +200,29 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildMiniStats(),
+                _buildMiniStats(colors),
                 const SizedBox(height: 28),
-                _buildSectionLabel('Past 7 Days'),
+                _buildSectionLabel(colors, 'Past 7 Days'),
                 const SizedBox(height: 12),
-                _buildWeeklyChart(),
+                WeeklyLineChart(
+                  totalCount: widget.totalCount,
+                  weeklyHistory: widget.weeklyHistory,
+                ),
                 const SizedBox(height: 28),
-                _buildSectionLabel('True App Usage (Today)'),
+                _buildSectionLabel(colors, 'True App Usage (Today)'),
                 const SizedBox(height: 12),
                 _isLoading
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(20),
-                          child: CircularProgressIndicator(color: _accent),
+                          child: CircularProgressIndicator(
+                            color: colors.accent,
+                          ),
                         ),
                       )
                     : !_hasPermission
-                    ? _buildPermissionRequest()
-                    : _buildStatsList(),
+                        ? _buildPermissionRequest(colors)
+                        : _buildStatsList(colors),
               ],
             ),
           ),
@@ -255,25 +231,24 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildHeader() {
+  Widget _buildHeader(AppColors colors) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        20,
-        16,
-        20,
-        0,
-      ), // Match Home padding perfectly
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: _surface,
+              color: colors.surface,
               shape: BoxShape.circle,
-              border: Border.all(color: _border),
+              border: Border.all(color: colors.border),
             ),
-            child: Icon(Icons.bar_chart_rounded, color: _textPrimary, size: 18),
+            child: Icon(
+              Icons.bar_chart_rounded,
+              color: colors.textPrimary,
+              size: 18,
+            ),
           ),
           const SizedBox(width: 12),
           Text(
@@ -282,7 +257,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
               fontSize: 26,
               fontWeight: FontWeight.w600,
               letterSpacing: -0.5,
-              color: _textPrimary,
+              color: colors.textPrimary,
             ),
           ),
         ],
@@ -290,22 +265,23 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildSectionLabel(String text) {
+  Widget _buildSectionLabel(AppColors colors, String text) {
     return Text(
       text.toUpperCase(),
       style: GoogleFonts.dmSans(
         fontSize: 10,
         fontWeight: FontWeight.w500,
         letterSpacing: 1.1,
-        color: _textMuted,
+        color: colors.textMuted,
       ),
     );
   }
 
-  Widget _buildMiniStats() {
+  Widget _buildMiniStats(AppColors colors) {
     return Row(
       children: [
         _buildMiniStatCard(
+          colors: colors,
           value: _getEstimatedScrollTime(),
           label: 'Est. time spent',
           dialogTitle: 'Estimated Time',
@@ -314,6 +290,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
         ),
         const SizedBox(width: 10),
         _buildMiniStatCard(
+          colors: colors,
           value: _getTimeSaved(),
           label: 'Goal time saved',
           dialogTitle: 'Time Saved',
@@ -321,12 +298,17 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
               'This is calculated based on a healthy daily limit of 60 minutes of screen time. Every minute you stay under this limit is counted as time saved.',
         ),
         const SizedBox(width: 10),
-        _buildMiniStatCard(value: _getTrendText(), label: 'vs yesterday'),
+        _buildMiniStatCard(
+          colors: colors,
+          value: _getTrendText(),
+          label: 'vs yesterday',
+        ),
       ],
     );
   }
 
   Widget _buildMiniStatCard({
+    required AppColors colors,
     required String value,
     required String label,
     String? dialogTitle,
@@ -341,9 +323,9 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
           duration: const Duration(milliseconds: 250),
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
           decoration: BoxDecoration(
-            color: _surface,
+            color: colors.surface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: _border),
+            border: Border.all(color: colors.border),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -353,7 +335,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                 style: GoogleFonts.dmSans(
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
-                  color: _textPrimary,
+                  color: colors.textPrimary,
                   letterSpacing: -0.5,
                 ),
               ),
@@ -366,7 +348,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                     textAlign: TextAlign.center,
                     style: GoogleFonts.dmSans(
                       fontSize: 9,
-                      color: _textMuted,
+                      color: colors.textMuted,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -375,7 +357,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                     Icon(
                       Icons.info_outline_rounded,
                       size: 10,
-                      color: _textMuted,
+                      color: colors.textMuted,
                     ),
                   ],
                 ],
@@ -387,155 +369,27 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildWeeklyChart() {
-    List<int> counts = [];
-    List<String> labels = [];
-
-    for (int i = 6; i >= 0; i--) {
-      final date = DateTime.now().subtract(Duration(days: i));
-      final dateStr =
-          "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
-      counts.add(
-        i == 0 ? widget.totalCount : (widget.weeklyHistory[dateStr] ?? 0),
-      );
-      labels.add(_getDayInitial(date.weekday));
-    }
-
-    int maxCount = counts.reduce((curr, next) => curr > next ? curr : next);
-    if (maxCount == 0) maxCount = 1;
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      height: 240,
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
-      decoration: BoxDecoration(
-        color: _card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final double chartWidth = constraints.maxWidth;
-          final double chartHeight = constraints.maxHeight - 24;
-          final double stepX = chartWidth / counts.length;
-
-          return Stack(
-            clipBehavior: Clip.none,
-            children: [
-              CustomPaint(
-                size: Size(chartWidth, chartHeight),
-                painter: _LineChartPainter(
-                  counts: counts,
-                  maxCount: maxCount,
-                  lineColor: _textPrimary,
-                  cardColor: _card,
-                ),
-              ),
-              for (int i = 0; i < counts.length; i++) ...[
-                Positioned(
-                  bottom: -20,
-                  left: (i * stepX) + (stepX / 2) - 10,
-                  width: 20,
-                  child: Text(
-                    labels[i],
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.dmSans(
-                      fontSize: 11,
-                      color: (i == counts.length - 1)
-                          ? _textPrimary
-                          : _textMuted,
-                      fontWeight: (i == counts.length - 1)
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: i * stepX,
-                  top: 0,
-                  width: stepX,
-                  height: constraints.maxHeight,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      setState(() {
-                        _selectedChartIndex = _selectedChartIndex == i
-                            ? null
-                            : i;
-                      });
-                    },
-                  ),
-                ),
-                if (_selectedChartIndex == i)
-                  Positioned(
-                    left: (i * stepX) + (stepX / 2) - 25,
-                    top:
-                        chartHeight -
-                        10 -
-                        ((counts[i] / maxCount) * (chartHeight - 20)) -
-                        42,
-                    child: IgnorePointer(
-                      child: AnimatedOpacity(
-                        opacity: 1.0,
-                        duration: const Duration(milliseconds: 200),
-                        child: Container(
-                          width: 50,
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          decoration: BoxDecoration(
-                            color: _textPrimary,
-                            borderRadius: BorderRadius.circular(8),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.15),
-                                blurRadius: 8,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Text(
-                            '${counts[i]}',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.dmSans(
-                              color: _bg,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  String _getDayInitial(int weekday) {
-    const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-    return days[weekday - 1];
-  }
-
-  Widget _buildPermissionRequest() {
+  Widget _buildPermissionRequest(AppColors colors) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: _card,
+        color: colors.card,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
+        border: Border.all(color: colors.border),
       ),
       child: Column(
         children: [
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: _surface, shape: BoxShape.circle),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              shape: BoxShape.circle,
+            ),
             child: Icon(
               Icons.pie_chart_outline_rounded,
               size: 32,
-              color: _textSecondary,
+              color: colors.textSecondary,
             ),
           ),
           const SizedBox(height: 16),
@@ -544,7 +398,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
             style: GoogleFonts.dmSans(
               fontSize: 16,
               fontWeight: FontWeight.w600,
-              color: _textPrimary,
+              color: colors.textPrimary,
             ),
           ),
           const SizedBox(height: 8),
@@ -553,7 +407,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
             textAlign: TextAlign.center,
             style: GoogleFonts.dmSans(
               fontSize: 13,
-              color: _textSecondary,
+              color: colors.textSecondary,
               height: 1.4,
             ),
           ),
@@ -562,15 +416,15 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
             width: double.infinity,
             child: ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: _textPrimary,
-                foregroundColor: _bg,
+                backgroundColor: colors.textPrimary,
+                foregroundColor: colors.bg,
                 elevation: 0,
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              onPressed: () => _usageChannel.invokeMethod('openUsageSettings'),
+              onPressed: () => UsageStatsService.openUsageSettings(),
               child: Text(
                 'Grant Permission',
                 style: GoogleFonts.dmSans(fontWeight: FontWeight.w600),
@@ -582,41 +436,40 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildStatsList() {
+  Widget _buildStatsList(AppColors colors) {
     if (_appUsageList.isEmpty) {
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.all(32),
         decoration: BoxDecoration(
-          color: _card,
+          color: colors.card,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _border),
+          border: Border.all(color: colors.border),
         ),
         child: Center(
           child: Text(
             'No app usage recorded today yet.',
-            style: GoogleFonts.dmSans(color: _textSecondary),
+            style: GoogleFonts.dmSans(color: colors.textSecondary),
           ),
         ),
       );
     }
 
-    final int maxMinutes = _appUsageList.isNotEmpty
-        ? _appUsageList.first['minutes'] as int
-        : 1;
+    final int maxMinutes =
+        _appUsageList.isNotEmpty ? _appUsageList.first['minutes'] as int : 1;
 
     return Container(
       decoration: BoxDecoration(
-        color: _card,
+        color: colors.card,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
+        border: Border.all(color: colors.border),
       ),
       child: ListView.separated(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         itemCount: _appUsageList.length,
         separatorBuilder: (context, index) =>
-            Divider(height: 1, color: _border, indent: 20, endIndent: 20),
+            Divider(height: 1, color: colors.border, indent: 20, endIndent: 20),
         itemBuilder: (context, index) {
           final app = _appUsageList[index];
           final String name = app['appName'] as String;
@@ -636,7 +489,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                       style: GoogleFonts.dmSans(
                         fontWeight: FontWeight.w500,
                         fontSize: 14,
-                        color: _textPrimary,
+                        color: colors.textPrimary,
                       ),
                     ),
                     Text(
@@ -644,7 +497,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                       style: GoogleFonts.dmSans(
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
-                        color: _textPrimary,
+                        color: colors.textPrimary,
                       ),
                     ),
                   ],
@@ -655,7 +508,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                     Container(
                       height: 6,
                       decoration: BoxDecoration(
-                        color: _surface,
+                        color: colors.surface,
                         borderRadius: BorderRadius.circular(3),
                       ),
                     ),
@@ -664,7 +517,7 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
                       child: Container(
                         height: 6,
                         decoration: BoxDecoration(
-                          color: _accent,
+                          color: colors.accent,
                           borderRadius: BorderRadius.circular(3),
                         ),
                       ),
@@ -678,66 +531,4 @@ class _StatsScreenState extends State<StatsScreen> with WidgetsBindingObserver {
       ),
     );
   }
-}
-
-class _LineChartPainter extends CustomPainter {
-  final List<int> counts;
-  final int maxCount;
-  final Color lineColor;
-  final Color cardColor;
-
-  _LineChartPainter({
-    required this.counts,
-    required this.maxCount,
-    required this.lineColor,
-    required this.cardColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (counts.isEmpty) return;
-
-    final linePaint = Paint()
-      ..color = lineColor
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    final path = Path();
-    final double stepX = size.width / counts.length;
-    final List<Offset> points = [];
-
-    for (int i = 0; i < counts.length; i++) {
-      final double x = (i * stepX) + (stepX / 2);
-      final double usableHeight = size.height - 20;
-      final double y =
-          size.height - 10 - ((counts[i] / maxCount) * usableHeight);
-
-      points.add(Offset(x, y));
-
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
-    }
-
-    canvas.drawPath(path, linePaint);
-
-    final dotOuterPaint = Paint()
-      ..color = lineColor
-      ..style = PaintingStyle.fill;
-    final dotInnerPaint = Paint()
-      ..color = cardColor
-      ..style = PaintingStyle.fill;
-
-    for (var point in points) {
-      canvas.drawCircle(point, 5.5, dotOuterPaint);
-      canvas.drawCircle(point, 3.0, dotInnerPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _LineChartPainter oldDelegate) =>
-      oldDelegate.counts != counts || oldDelegate.maxCount != maxCount;
 }
