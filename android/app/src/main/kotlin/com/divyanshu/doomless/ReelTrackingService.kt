@@ -21,6 +21,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class ReelTrackingService : AccessibilityService() {
 
@@ -32,38 +33,66 @@ class ReelTrackingService : AccessibilityService() {
     private val instaTracker = InstagramTracker()
     private val ytTracker = YouTubeTracker()
 
-    private var instaCount = 0
-    private var youtubeCount = 0
-    private var currentPackageName = ""
+    @Volatile private var instaCount = 0
+    @Volatile private var youtubeCount = 0
+    @Volatile private var currentPackageName = ""
     private var lastScrollTime = 0L
     private var lastUiCheckTime = 0L
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val workerExecutor = Executors.newSingleThreadExecutor()
+
+    private val pendingYtSettleRunnable = Runnable {
+        workerExecutor.execute {
+            if (!ytTracker.isTargetPlatform(currentPackageName)) return@execute
+            val rootNode = rootInActiveWindow ?: return@execute
+            try {
+                if (ytTracker.evaluateSettle(rootNode) == SwipeOutcome.COUNTED) {
+                    youtubeCount++
+                    lastScrollTime = System.currentTimeMillis()
+                    updateOverlayUI()
+                    saveAndBroadcastCount()
+                }
+            } finally {
+                rootNode.safeRecycle()
+            }
+        }
+    }
+
+    companion object {
+        private const val YT_SETTLE_DELAY_MS = 220L
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        checkMidnightReset() // Check immediately on startup
         val prefs = getSharedPreferences("ReelPrefs", Context.MODE_PRIVATE)
         instaCount = prefs.getInt("insta_count", 0)
         youtubeCount = prefs.getInt("youtube_count", 0)
+        checkMidnightReset()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        mainHandler.removeCallbacksAndMessages(null)
+        hideFloatingBirdOverlay()
+        workerExecutor.shutdownNow()
+    }
+
+    @Synchronized
     private fun checkMidnightReset() {
         val prefs = getSharedPreferences("ReelPrefs", Context.MODE_PRIVATE)
         val currentDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
         val savedDate = prefs.getString("last_tracked_date", currentDate)
 
-        // If the date has changed, we need to reset and save history
+        // If the date has changed, save previous day's total and reset counters
         if (currentDate != savedDate) {
-            val historyStr = prefs.getString("weekly_history", "{}")
+            val historyStr = prefs.getString("weekly_history", "{}") ?: "{}"
             val historyObj = JSONObject(historyStr)
-            
-            // Save the final count of the previous day
+
             val totalYesterday = instaCount + youtubeCount
             historyObj.put(savedDate, totalYesterday)
 
-            // Save back to prefs and reset counts
             prefs.edit()
                 .putString("weekly_history", historyObj.toString())
                 .putString("last_tracked_date", currentDate)
@@ -73,32 +102,43 @@ class ReelTrackingService : AccessibilityService() {
 
             instaCount = 0
             youtubeCount = 0
-            saveAndBroadcastCount() // Force update to Flutter UI
+            saveAndBroadcastCount()
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        checkMidnightReset() // Ensure we rotate days if crossing midnight while scrolling
-
         val eventPackage = event.packageName?.toString() ?: return
 
         if (eventPackage == "com.divyanshu.doomless" || eventPackage == "com.example.distract") return
 
+        if (currentPackageName.isEmpty() &&
+            (instaTracker.isTargetPlatform(eventPackage) || ytTracker.isTargetPlatform(eventPackage))
+        ) {
+            currentPackageName = eventPackage
+        }
+
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val actualActivePackage = rootInActiveWindow?.packageName?.toString() ?: eventPackage
+            val activeWindow = rootInActiveWindow
+            val actualActivePackage = activeWindow?.packageName?.toString() ?: eventPackage
+            activeWindow?.safeRecycle()
+
             if (actualActivePackage == "com.android.systemui") return
 
             currentPackageName = actualActivePackage
 
             if (!instaTracker.isTargetPlatform(currentPackageName) && !ytTracker.isTargetPlatform(currentPackageName)) {
+                mainHandler.removeCallbacks(pendingYtSettleRunnable)
                 hideFloatingBirdOverlay()
-                instaTracker.reset()
-                ytTracker.reset()
+                workerExecutor.execute {
+                    instaTracker.reset()
+                    ytTracker.reset()
+                }
                 return
             }
         }
 
-        if (!instaTracker.isTargetPlatform(currentPackageName) && !ytTracker.isTargetPlatform(currentPackageName)) return
+        val activePkg = currentPackageName
+        if (!instaTracker.isTargetPlatform(activePkg) && !ytTracker.isTargetPlatform(activePkg)) return
 
         // UI Presence Scanner with Visibility Check
         val currentTime = System.currentTimeMillis()
@@ -106,62 +146,89 @@ class ReelTrackingService : AccessibilityService() {
             lastUiCheckTime = currentTime
             val rootNode = rootInActiveWindow
             if (rootNode != null) {
-                Thread {
-                    val inReels = checkIsReelsLayout(rootNode, currentPackageName)
-                    mainHandler.post {
-                        if (inReels) {
-                            if (overlayView == null) showFloatingBirdOverlay()
-                            updateOverlayUI()
-                        } else {
-                            hideFloatingBirdOverlay()
+                workerExecutor.execute {
+                    try {
+                        checkMidnightReset()
+                        val inReels = checkIsReelsLayout(rootNode, activePkg)
+                        if (inReels && ytTracker.isTargetPlatform(activePkg) && !ytTracker.hasBaseline()) {
+                            ytTracker.captureBaselineIfReady(rootNode)
+                        } else if (!inReels) {
+                            mainHandler.removeCallbacks(pendingYtSettleRunnable)
+                            if (instaTracker.isTargetPlatform(activePkg) && !instaTracker.hasAnyReelsHierarchy(rootNode)) {
+                                instaTracker.reset()
+                            } else if (ytTracker.isTargetPlatform(activePkg) && !ytTracker.hasAnyShortsHierarchy(rootNode)) {
+                                ytTracker.reset()
+                            }
                         }
+
+                        mainHandler.post {
+                            if (inReels) {
+                                if (overlayView == null) showFloatingBirdOverlay()
+                                updateOverlayUI()
+                            } else {
+                                hideFloatingBirdOverlay()
+                            }
+                        }
+                    } finally {
+                        rootNode.safeRecycle()
                     }
-                    rootNode.recycle()
-                }.start()
+                }
             }
         }
 
-        // Scroll Tracking Logic
+        // Scroll Tracking Logic (extract event data synchronously before framework recycles event)
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            val rootNode = rootInActiveWindow ?: return
-            Thread {
-                if (System.currentTimeMillis() - lastScrollTime > 300) {
-                    var countUpdated = false
+            val snapshot = ScrollEventSnapshot.from(event)
+            val sourceNode = event.source
+            val rootNode = rootInActiveWindow
+            if (rootNode == null) {
+                sourceNode?.safeRecycle()
+                return
+            }
 
-                    if (instaTracker.isTargetPlatform(currentPackageName)) {
-                        if (instaTracker.checkForNewSwipe(rootNode, event)) {
-                            instaCount++
-                            countUpdated = true
+            workerExecutor.execute {
+                try {
+                    checkMidnightReset()
+
+                    if (instaTracker.isTargetPlatform(activePkg)) {
+                        if (System.currentTimeMillis() - lastScrollTime > 300) {
+                            if (instaTracker.checkForNewSwipe(rootNode, snapshot)) {
+                                instaCount++
+                                lastScrollTime = System.currentTimeMillis()
+                                updateOverlayUI()
+                                saveAndBroadcastCount()
+                            }
                         }
-                    } else if (ytTracker.isTargetPlatform(currentPackageName)) {
-                        if (ytTracker.checkForNewSwipe(rootNode, event)) {
-                            youtubeCount++
-                            countUpdated = true
+                    } else if (ytTracker.isTargetPlatform(activePkg)) {
+                        mainHandler.removeCallbacks(pendingYtSettleRunnable)
+                        when (ytTracker.evaluateSwipe(rootNode, snapshot, sourceNode)) {
+                            SwipeOutcome.COUNTED -> {
+                                youtubeCount++
+                                lastScrollTime = System.currentTimeMillis()
+                                updateOverlayUI()
+                                saveAndBroadcastCount()
+                            }
+                            SwipeOutcome.PENDING_SETTLE -> {
+                                mainHandler.postDelayed(pendingYtSettleRunnable, YT_SETTLE_DELAY_MS)
+                            }
+                            SwipeOutcome.BASELINE_SET,
+                            SwipeOutcome.IGNORED -> Unit
                         }
                     }
-
-                    if (countUpdated) {
-                        lastScrollTime = System.currentTimeMillis()
-                        updateOverlayUI()
-                        saveAndBroadcastCount()
-                    }
+                } finally {
+                    sourceNode?.safeRecycle()
+                    rootNode.safeRecycle()
                 }
-                rootNode.recycle()
-            }.start()
+            }
         }
     }
 
     private fun checkIsReelsLayout(node: AccessibilityNodeInfo, pkg: String): Boolean {
-        if (pkg == "com.instagram.android") {
-            val reelsNodes = node.findAccessibilityNodeInfosByViewId("com.instagram.android:id/clips_video_container")
-            return reelsNodes.any { it.isVisibleToUser }
-        } else if (pkg == "com.google.android.youtube") {
-            val r1 = node.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/reel_recycler")
-            val r2 = node.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/reel_viewer_page")
-            val r3 = node.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/shorts_player_view")
-            return r1.any { it.isVisibleToUser } || r2.any { it.isVisibleToUser } || r3.any { it.isVisibleToUser }
+        return when (pkg) {
+            instaTracker.packageName -> instaTracker.hasReelsNodes(node)
+            ytTracker.packageName -> ytTracker.isInShortsLayout(node)
+            else -> false
         }
-        return false
     }
 
     private fun showFloatingBirdOverlay() {
@@ -243,7 +310,6 @@ class ReelTrackingService : AccessibilityService() {
     }
 
     private fun saveAndBroadcastCount() {
-        // Also update last_tracked_date just in case the app was freshly installed
         val currentDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
         getSharedPreferences("ReelPrefs", Context.MODE_PRIVATE).edit()
             .putInt("insta_count", instaCount)
@@ -257,5 +323,7 @@ class ReelTrackingService : AccessibilityService() {
         sendBroadcast(intent)
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() {
+        mainHandler.removeCallbacks(pendingYtSettleRunnable)
+    }
 }
