@@ -39,6 +39,13 @@ class AppColors {
   Color get activeGreenBorder =>
       activeGreen.withOpacity(isDark ? 0.2 : 0.25);
 
+  Color get alertRed =>
+      isDark ? const Color(0xFFF87171) : const Color(0xFFE24B4A);
+  Color get alertRedBg =>
+      alertRed.withOpacity(isDark ? 0.10 : 0.07);
+  Color get alertRedBorder =>
+      alertRed.withOpacity(isDark ? 0.26 : 0.24);
+
   Color get accent => textPrimary;
 }
 

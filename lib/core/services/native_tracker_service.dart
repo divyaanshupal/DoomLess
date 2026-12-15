@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:distract/core/constants/app_channels.dart';
+import 'package:distract/core/models/batch_state.dart';
 
 /// Bridge to Android native ReelTrackingService & MainActivity tracker channel.
 class NativeTrackerService {
@@ -57,9 +58,57 @@ class NativeTrackerService {
     return decoded.map((key, value) => MapEntry(key, value as int));
   }
 
-  static void setScrollUpdateHandler(
-    void Function(int insta, int yt) onScrollUpdated,
-  ) {
+  static Future<BatchState> getBatchState() async {
+    final dynamic data = await _channel.invokeMethod('getBatchState');
+    if (data is Map) {
+      return BatchState.fromMap(data);
+    }
+    return BatchState.initial();
+  }
+
+  static Future<BatchState> saveBatchConfig({
+    required bool enabled,
+    required List<int> batches,
+  }) async {
+    final dynamic data = await _channel.invokeMethod('saveBatchConfig', {
+      'enabled': enabled,
+      'batches': batches,
+    });
+    if (data is Map) {
+      return BatchState.fromMap(data);
+    }
+    return BatchState.initial();
+  }
+
+  static Future<BatchState> unlockNextBatch() async {
+    final dynamic data = await _channel.invokeMethod('unlockNextBatch');
+    if (data is Map) {
+      return BatchState.fromMap(data);
+    }
+    return BatchState.initial();
+  }
+
+  static Future<void> setDarkMode(bool isDark) async {
+    try {
+      await _channel.invokeMethod('setDarkMode', {'isDark': isDark});
+    } catch (e) {
+      debugPrint('Error syncing theme mode: $e');
+    }
+  }
+
+  static Future<bool> consumeOpenSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('consumeOpenSettings') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void setMethodHandlers({
+    required void Function(int insta, int yt, BatchState? batchState)
+        onScrollUpdated,
+    VoidCallback? onOpenSettingsTab,
+  }) {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onScrollUpdated') {
         try {
@@ -67,11 +116,16 @@ class NativeTrackerService {
             final args = call.arguments as Map;
             final insta = (args['insta'] as int?) ?? 0;
             final yt = (args['yt'] as int?) ?? 0;
-            onScrollUpdated(insta, yt);
+            final rawBatch = args['batchState'];
+            final batchState =
+                rawBatch is Map ? BatchState.fromMap(rawBatch) : null;
+            onScrollUpdated(insta, yt, batchState);
           }
         } catch (e) {
           debugPrint('Update error: $e');
         }
+      } else if (call.method == 'openSettingsTab') {
+        onOpenSettingsTab?.call();
       }
     });
   }

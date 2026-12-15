@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:distract/core/models/batch_state.dart';
 import 'package:distract/core/services/native_tracker_service.dart';
 import 'package:distract/core/theme/app_theme.dart';
+import 'package:distract/core/widgets/app_toggle.dart';
+import 'package:distract/features/dashboard/widgets/batch_progress_card.dart';
 import 'package:distract/features/settings/settings_screen.dart';
 import 'package:distract/features/stats/stats_screen.dart';
 
@@ -26,6 +29,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Map<String, int> _weeklyHistory = {};
   int _yesterdayCount = 0;
+  BatchState _batchState = BatchState.initial();
 
   @override
   void initState() {
@@ -33,12 +37,22 @@ class _DashboardScreenState extends State<DashboardScreen>
     WidgetsBinding.instance.addObserver(this);
     _initializeData();
 
-    NativeTrackerService.setScrollUpdateHandler((insta, yt) {
-      setState(() {
-        _instaCount = insta;
-        _ytCount = yt;
-      });
-    });
+    NativeTrackerService.setMethodHandlers(
+      onScrollUpdated: (insta, yt, batchState) {
+        if (!mounted) return;
+        setState(() {
+          _instaCount = insta;
+          _ytCount = yt;
+          if (batchState != null) {
+            _batchState = batchState;
+          }
+        });
+      },
+      onOpenSettingsTab: () {
+        if (!mounted) return;
+        setState(() => _selectedNav = 2);
+      },
+    );
   }
 
   @override
@@ -61,6 +75,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     int yt = 0;
     Map<String, int> history = {};
     int yesterdayTotal = 0;
+    BatchState batchState = _batchState;
+    bool openSettings = false;
 
     try {
       acc = await NativeTrackerService.isAccessibilityEnabled();
@@ -77,11 +93,16 @@ class _DashboardScreenState extends State<DashboardScreen>
             "${yesterday.year}-${yesterday.month.toString().padLeft(2, '0')}-${yesterday.day.toString().padLeft(2, '0')}";
         yesterdayTotal = history[yesterdayStr] ?? 0;
       }
+
+      batchState = await NativeTrackerService.getBatchState();
+      openSettings = await NativeTrackerService.consumeOpenSettings();
     } catch (e) {
       debugPrint("Error fetching data: $e");
     }
 
     if (mounted) {
+      themeModeNotifier.value =
+          batchState.isDarkMode ? ThemeMode.dark : ThemeMode.light;
       setState(() {
         _isAccessibilityEnabled = acc;
         _isOverlayEnabled = overlay;
@@ -89,6 +110,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         _ytCount = yt;
         _weeklyHistory = history;
         _yesterdayCount = yesterdayTotal;
+        _batchState = batchState;
+        if (openSettings) {
+          _selectedNav = 2;
+        }
       });
 
       if (!acc || !overlay) {
@@ -104,6 +129,28 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
       }
     }
+  }
+
+  Future<void> _saveBatchConfig(bool enabled, List<int> batches) async {
+    final updated = await NativeTrackerService.saveBatchConfig(
+      enabled: enabled,
+      batches: batches,
+    );
+    if (mounted) {
+      setState(() => _batchState = updated);
+    }
+  }
+
+  Future<void> _unlockNextBatch() async {
+    final updated = await NativeTrackerService.unlockNextBatch();
+    if (mounted) {
+      setState(() => _batchState = updated);
+    }
+  }
+
+  Future<void> _toggleDarkMode(bool isDark) async {
+    themeModeNotifier.value = isDark ? ThemeMode.dark : ThemeMode.light;
+    await NativeTrackerService.setDarkMode(isDark);
   }
 
   void _showPermissionOnboardingDialog() {
@@ -320,7 +367,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         weeklyHistory: _weeklyHistory,
       );
     } else {
-      return const SettingsScreen(key: ValueKey('settingsTab'));
+      return SettingsScreen(
+        key: const ValueKey('settingsTab'),
+        batchState: _batchState,
+        onSaveBatchConfig: _saveBatchConfig,
+        onUnlockNextBatch: _unlockNextBatch,
+        onToggleDarkMode: _toggleDarkMode,
+      );
     }
   }
 
@@ -337,6 +390,12 @@ class _DashboardScreenState extends State<DashboardScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildCounterCard(colors),
+                const SizedBox(height: 14),
+                BatchProgressCard(
+                  batchState: _batchState,
+                  onConfigure: () => setState(() => _selectedNav = 2),
+                  onUnlockNext: _unlockNextBatch,
+                ),
                 const SizedBox(height: 28),
                 _buildSectionLabel(colors, 'Platform Breakdown'),
                 const SizedBox(height: 12),
@@ -418,8 +477,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const Spacer(),
           GestureDetector(
-            onTap: () => themeModeNotifier.value =
-                isDark ? ThemeMode.light : ThemeMode.dark,
+            onTap: () => _toggleDarkMode(!isDark),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
               width: 40,
@@ -614,49 +672,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ],
               ),
             ),
-            _buildToggle(colors, isEnabled),
+            AppToggle(isOn: isEnabled),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildToggle(AppColors colors, bool isOn) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      width: 46,
-      height: 27,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: isOn ? colors.activeGreen : colors.border,
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          AnimatedAlign(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeInOut,
-            alignment: isOn ? Alignment.centerRight : Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: Container(
-                width: 21,
-                height: 21,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Color(0x33000000),
-                      blurRadius: 4,
-                      offset: Offset(0, 1),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

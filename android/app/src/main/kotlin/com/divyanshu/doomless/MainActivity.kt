@@ -10,26 +10,46 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity: FlutterActivity() {
+class MainActivity : FlutterActivity() {
     private val CHANNEL = "com.example.distract/channel"
-    private val USAGE_CHANNEL = "com.example.distract/usage" // The new Stats channel
+    private val USAGE_CHANNEL = "com.example.distract/usage"
     private var methodChannel: MethodChannel? = null
 
-    // Listens for the background service telling us the count changed
     private val countUpdateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val insta = intent.getIntExtra("insta", 0)
             val yt = intent.getIntExtra("yt", 0)
-            val data = mapOf("insta" to insta, "yt" to yt)
+            val batchState = BatchManager.toMap(BatchManager.getState(this@MainActivity))
+            val data = mapOf(
+                "insta" to insta,
+                "yt" to yt,
+                "batchState" to batchState
+            )
             methodChannel?.invokeMethod("onScrollUpdated", data)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val intent = Intent(ReelTrackingService.ACTION_DOOMLESS_FOREGROUND)
+        intent.setPackage(packageName)
+        sendBroadcast(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_settings", false)) {
+            intent.removeExtra("open_settings")
+            methodChannel?.invokeMethod("openSettingsTab", null)
         }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        
+
         // ==========================================
-        // 1. THE REELS TRACKER BRIDGE
+        // 1. REELS TRACKER & BATCH GUARD BRIDGE
         // ==========================================
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel?.setMethodCallHandler { call, result ->
@@ -41,27 +61,59 @@ class MainActivity: FlutterActivity() {
                     result.success(true)
                 }
                 "openOverlaySettings" -> {
-                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")
+                    )
                     startActivity(intent)
                     result.success(true)
                 }
                 "getInitialCount" -> {
                     val prefs = getSharedPreferences("ReelPrefs", Context.MODE_PRIVATE)
-                    val data = mapOf("insta" to prefs.getInt("insta_count", 0), "yt" to prefs.getInt("youtube_count", 0))
+                    val data = mapOf(
+                        "insta" to prefs.getInt("insta_count", 0),
+                        "yt" to prefs.getInt("youtube_count", 0)
+                    )
                     result.success(data)
                 }
-
                 "getScrollHistory" -> {
                     val prefs = getSharedPreferences("ReelPrefs", Context.MODE_PRIVATE)
                     val historyJson = prefs.getString("weekly_history", "{}")
                     result.success(historyJson)
+                }
+                "getBatchState" -> {
+                    result.success(BatchManager.toMap(BatchManager.getState(this)))
+                }
+                "saveBatchConfig" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val rawList = call.argument<List<Any>>("batches") ?: emptyList()
+                    val batches = rawList.mapNotNull { (it as? Number)?.toInt() }
+                    val state = BatchManager.saveConfig(this, enabled, batches)
+                    sendBatchConfigUpdatedBroadcast()
+                    result.success(BatchManager.toMap(state))
+                }
+                "unlockNextBatch" -> {
+                    val state = BatchManager.unlockNextBatch(this)
+                    sendBatchConfigUpdatedBroadcast()
+                    result.success(BatchManager.toMap(state))
+                }
+                "setDarkMode" -> {
+                    val isDark = call.argument<Boolean>("isDark") ?: false
+                    BatchManager.setDarkMode(this, isDark)
+                    sendBatchConfigUpdatedBroadcast()
+                    result.success(true)
+                }
+                "consumeOpenSettings" -> {
+                    val shouldOpen = intent?.getBooleanExtra("open_settings", false) ?: false
+                    intent?.removeExtra("open_settings")
+                    result.success(shouldOpen)
                 }
                 else -> result.notImplemented()
             }
         }
 
         // ==========================================
-        // 2. THE APP USAGE STATS BRIDGE
+        // 2. APP USAGE STATS BRIDGE
         // ==========================================
         val usageChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, USAGE_CHANNEL)
         val appUsageManager = AppUsageManager(this)
@@ -74,7 +126,6 @@ class MainActivity: FlutterActivity() {
                     result.success(true)
                 }
                 "getDailyUsage" -> {
-                    // Fetch data on background thread to prevent UI freezing
                     Thread {
                         val usageData = appUsageManager.getDailyUsage()
                         runOnUiThread { result.success(usageData) }
@@ -91,6 +142,12 @@ class MainActivity: FlutterActivity() {
         } else {
             registerReceiver(countUpdateReceiver, filter)
         }
+    }
+
+    private fun sendBatchConfigUpdatedBroadcast() {
+        val intent = Intent(ReelTrackingService.ACTION_BATCH_CONFIG_UPDATED)
+        intent.setPackage(packageName)
+        sendBroadcast(intent)
     }
 
     override fun onDestroy() {
